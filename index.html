@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formación – Dashboard Certificaciones</title>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<!-- XLSX -->
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+<style>
+:root{
+  --bg:#050617;--bg2:#111827;--card:#17182b;
+  --text:#e8e6ff;--muted:#bfbde6;
+  --border:rgba(167,139,250,.25);
+  --ok:#34d399;--w15:#fb923c;--w30:#facc15;--danger:#f97373;
+}
+*{box-sizing:border-box;font-family:Inter,system-ui}
+body{margin:0;background:radial-gradient(circle at top,var(--bg2),var(--bg));color:var(--text);padding:16px}
+.wrap{max-width:1400px;margin:auto}
+
+h1{margin:0;font-size:20px}
+.sub{font-size:12px;color:var(--muted)}
+
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px}
+.grid{display:grid;gap:12px}
+.grid-2{grid-template-columns:1fr 1fr}
+.grid-4{grid-template-columns:repeat(4,1fr)}
+
+.toolbar{display:grid;grid-template-columns:1.4fr repeat(5,1fr);gap:10px;margin:12px 0}
+input,select,button{
+  background:#0f1224;border:1px solid var(--border);
+  color:var(--text);padding:10px;border-radius:12px;font-size:13px
+}
+button{cursor:pointer;font-weight:800}
+button:disabled{opacity:.5;cursor:not-allowed}
+
+.badge{padding:4px 10px;border-radius:10px;font-size:11px;font-weight:900;display:inline-block}
+.ok{background:rgba(52,211,153,.25);color:var(--ok)}
+.w15{background:rgba(251,146,60,.25);color:var(--w15)}
+.w30{background:rgba(250,204,21,.25);color:var(--w30)}
+.danger{background:rgba(249,115,115,.25);color:var(--danger)}
+.na{background:rgba(148,163,184,.25);color:#cbd5e1}
+
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px;font-size:12.5px;border-bottom:1px solid rgba(255,255,255,.05)}
+th{color:var(--muted);background:rgba(0,0,0,.25);position:sticky;top:0}
+
+.toast{
+  position:fixed;right:16px;bottom:16px;
+  background:rgba(15,18,36,.95);
+  border:1px solid var(--border);
+  padding:10px 12px;border-radius:12px;
+  font-size:12px;display:none
+}
+.toast.show{display:block}
+
+.kpiPct{font-size:12px;font-weight:800;color:var(--muted);margin-left:8px}
+
+/* MODAL */
+#modalFecha{
+  position:fixed;inset:0;background:rgba(0,0,0,.6);
+  display:none;align-items:center;justify-content:center;z-index:9999
+}
+#modalFecha .box{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:14px;padding:14px;width:260px
+}
+#modalFecha button{width:100%;margin-top:8px}
+
+@media(max-width:1000px){
+  .grid-2,.grid-4{grid-template-columns:1fr}
+  .toolbar{grid-template-columns:1fr}
+}
+</style>
+</head>
+
+<body>
+<div class="wrap">
+
+<div style="display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap">
+  <div>
+    <h1>Dashboard Certificaciones</h1>
+    <div class="sub">Formación • Operación • Citaciones compartidas</div>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap">
+    <button onclick="exportVencidos()">📤 Exportar vencidos</button>
+    <button onclick="exportVencidos()">📣 Citar (lista)</button>
+    <button onclick="load()">🔄 Actualizar</button>
+  </div>
+</div>
+
+<div class="grid grid-4" style="margin-top:14px">
+  <div class="card"><div class="sub">Vencidos</div><div id="k_v" style="font-size:28px;font-weight:900">0</div></div>
+  <div class="card"><div class="sub">≤ 15 días</div><div id="k_15" style="font-size:28px;font-weight:900">0</div></div>
+  <div class="card"><div class="sub">≤ 30 días</div><div id="k_30" style="font-size:28px;font-weight:900">0</div></div>
+  <div class="card"><div class="sub">Vigentes</div><div id="k_ok" style="font-size:28px;font-weight:900">0</div></div>
+</div>
+
+<div class="grid grid-2" style="margin-top:12px">
+  <div class="card">
+    <b>General</b>
+    <div style="height:260px"><canvas id="chartGeneral"></canvas></div>
+  </div>
+  <div class="card">
+    <b>Por grupo</b>
+    <div style="height:260px"><canvas id="chartGrupo"></canvas></div>
+  </div>
+</div>
+
+<div class="toolbar">
+  <input id="q" placeholder="Buscar por cédula, nombre o certificación">
+  <select id="fGrupo"><option value="">Grupo</option><option>OPERACIONES</option><option>O&M</option></select>
+  <select id="fEstado"><option value="">Estado</option><option value="VENCIDO">Vencido</option><option value="15">≤15</option><option value="30">≤30</option><option value="VIGENTE">Vigente</option></select>
+  <select id="fCitado"><option value="">Citación</option><option value="CITADO">Citados</option><option value="NO_CITADO">No citados</option></select>
+  <input id="citadoPor" placeholder="Citado por (opcional)">
+</div>
+
+<div class="card">
+<table>
+<thead>
+<tr>
+  <th>Cédula</th><th>Nombre</th><th>Grupo</th><th>Cargo SSFF</th>
+  <th>Certificación</th><th>Estado</th><th>Fecha citación</th><th>Acción</th>
+</tr>
+</thead>
+<tbody id="tbody"></tbody>
+</table>
+</div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div id="modalFecha">
+  <div class="box">
+    <b>Fecha de citación</b>
+    <input type="date" id="fechaPicker">
+    <button onclick="confirmarFecha()">Confirmar</button>
+    <button onclick="cerrarModal()">Cancelar</button>
+  </div>
+</div>
+
+<script>
+const API_URL="https://script.google.com/macros/s/AKfycbybVHHdyUO05FDXWVf0Z_aR85y6Z5-XeEb9tLpXtnN7DtGrevXvCvDmOcviJrLlnYz7/exec";
+let DATA=[],VIEW=[],chartG=null,chartGrp=null,citaActual=null;
+const el=id=>document.getElementById(id);
+
+function toast(m){const t=el("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2600);}
+
+/* ✅ FUNCIÓN CORREGIDA (CLAVE) */
+function estado(a){
+  if(!a) return "VIGENTE";
+  const txt = String(a).toUpperCase();
+  if(txt.includes("VENCIDO")) return "VENCIDO";
+  const m = txt.match(/(\d+)/);
+  if(!m) return "VIGENTE";
+  const d = parseInt(m[1],10);
+  if(d < 0) return "VENCIDO";
+  if(d >= 0 && d <= 15) return "15";
+  if(d >= 16 && d <= 30) return "30";
+  return "VIGENTE";
+}
+
+function badgeEstado(a){
+  const e=estado(a);
+  if(e==="VENCIDO")return'<span class="badge danger">VENCIDO</span>';
+  if(e==="15")return'<span class="badge w15">≤15</span>';
+  if(e==="30")return'<span class="badge w30">≤30</span>';
+  return'<span class="badge ok">VIGENTE</span>';
+}
+
+function isCitado(r){return(r.FECHA_CITACION||"").trim().length>0;}
+function pct(p,t){return t?Math.round(p/t*100)+"%":"0%";}
+
+async function load(){
+  const r=await fetch(API_URL,{cache:"no-store"});
+  DATA=await r.json();
+  render();
+}
+
+function applyFilters(){
+  const q=(el("q").value||"").toLowerCase(),
+        g=el("fGrupo").value,
+        e=el("fEstado").value,
+        c=el("fCitado").value;
+  VIEW=DATA.filter(r=>{
+    if(g&&r.GRUPO!==g)return false;
+    if(e&&estado(r.ALERTA)!==e)return false;
+    if(c==="CITADO"&&!isCitado(r))return false;
+    if(c==="NO_CITADO"&&isCitado(r))return false;
+    return (r.CEDULA+" "+r.PERSONAS+" "+r.CERTIFICACION).toLowerCase().includes(q);
+  });
+}
+
+function updateDashboards(rows){
+  let g={v:0,d15:0,d30:0,ok:0},op={v:0,d15:0,d30:0},om={v:0,d15:0,d30:0};
+  rows.forEach(r=>{
+    const s=estado(r.ALERTA);
+    if(s==="VENCIDO")g.v++;else if(s==="15")g.d15++;else if(s==="30")g.d30++;else g.ok++;
+    const t=r.GRUPO==="OPERACIONES"?op:om;
+    if(s==="VENCIDO")t.v++;if(s==="15")t.d15++;if(s==="30")t.d30++;
+  });
+  const t=rows.length||1;
+  el("k_v").innerHTML=`${g.v}<span class="kpiPct">(${pct(g.v,t)})</span>`;
+  el("k_15").innerHTML=`${g.d15}<span class="kpiPct">(${pct(g.d15,t)})</span>`;
+  el("k_30").innerHTML=`${g.d30}<span class="kpiPct">(${pct(g.d30,t)})</span>`;
+  el("k_ok").innerHTML=`${g.ok}<span class="kpiPct">(${pct(g.ok,t)})</span>`;
+
+  chartG?.destroy();chartGrp?.destroy();
+
+  chartG=new Chart(el("chartGeneral"),{
+    type:"doughnut",
+    data:{labels:["Vencidos","≤15","≤30","Vigentes"],
+      datasets:[{data:[g.v,g.d15,g.d30,g.ok],
+      backgroundColor:["#f97373","#fb923c","#facc15","#34d399"]}]},
+    options:{maintainAspectRatio:false}
+  });
+
+  chartGrp=new Chart(el("chartGrupo"),{
+    type:"bar",
+    data:{labels:["Vencidos","≤15","≤30"],
+      datasets:[
+        {label:"OPERACIONES",data:[op.v,op.d15,op.d30],backgroundColor:"#a78bfa"},
+        {label:"O&M",data:[om.v,om.d15,om.d30],backgroundColor:"#7c3aed"}
+      ]},
+    options:{maintainAspectRatio:false}
+  });
+}
+
+function renderTable(rows){
+  el("tbody").innerHTML=rows.map(r=>`
+    <tr>
+      <td>${r.CEDULA}</td><td>${r.PERSONAS}</td>
+      <td><span class="badge na">${r.GRUPO}</span></td>
+      <td>${r.CARGO_SSFF}</td>
+      <td>${r.CERTIFICACION}</td>
+      <td>${badgeEstado(r.ALERTA)}</td>
+      <td>${isCitado(r)?`<span class="badge ok">${r.FECHA_CITACION}</span>`:`<span class="badge na">—</span>`}</td>
+      <td><button ${
+  ["VENCIDO","15","30"].includes(estado(r.ALERTA)) ? "" : "disabled"
+}
+onclick="abrirModal('${r.CEDULA}','${r.CERTIFICACION}')">📣 Citar</button></td>
+
+    </tr>`).join("");
+}
+
+function render(){applyFilters();updateDashboards(VIEW);renderTable(VIEW);}
+
+function abrirModal(c,cert){citaActual={cedula:c,certificacion:cert};el("fechaPicker").value="";el("modalFecha").style.display="flex";}
+function cerrarModal(){el("modalFecha").style.display="none";}
+
+async function confirmarFecha(){
+  const f=el("fechaPicker").value;
+  if(!f){toast("Selecciona una fecha");return;}
+  const citadoPor=(el("citadoPor").value||"Operación").trim();
+  const p=new URLSearchParams({action:"citar",cedula:citaActual.cedula,certificacion:citaActual.certificacion,fecha:f,citado_por:citadoPor});
+  const r=await fetch(API_URL+"?"+p,{method:"POST"});const o=await r.json();
+  if(!o.ok){toast("Error citando");return;}
+  DATA.forEach(x=>{if(x.CEDULA==citaActual.cedula&&x.CERTIFICACION==citaActual.certificacion){x.FECHA_CITACION=f;x.CITADO_POR=citadoPor;}});
+  cerrarModal();toast("Citación registrada");render();
+}
+
+function exportVencidos(){
+  const v=VIEW.filter(r=>estado(r.ALERTA)==="VENCIDO");
+  if(!v.length){toast("No hay vencidos");return;}
+  const ws=XLSX.utils.json_to_sheet(v);
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Vencidos");
+  XLSX.writeFile(wb,"Vencidos.xlsx");
+}
+
+["q","fGrupo","fEstado","fCitado"].forEach(id=>el(id).addEventListener("input",render));
+load();
+</script>
+</body>
+</html>
